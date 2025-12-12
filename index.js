@@ -41,13 +41,54 @@ app.use((req, res, next) => {
   next();
 });
 
-// 集成 Keycloak 中间件
-app.use(keycloak.middleware());
-
 // 公开路由
 app.get('/', (req, res) => {
   res.render('index', { title: 'Keycloak + Express 示例' });
 });
+
+// 退出登录路由 - 必须放在 keycloak.middleware() 之前，否则会被中间件拦截
+app.get('/logout', (req, res) => {
+  try {
+
+    console.log('-----------------退出登录-----------------');
+    // 清除会话中的所有 Keycloak 相关数据
+    if (req.session) {
+      // 清除所有认证相关数据
+      req.session['keycloak-token'] = null;
+      req.session['keycloak-grant'] = null;
+      req.session.accessToken = null;
+      req.session.refreshToken = null;
+      req.session.idToken = null;
+      
+      // 销毁整个会话
+      req.session.destroy((err) => {
+        if (err) {
+          console.error('会话销毁失败:', err);
+        }
+        // 重定向到首页
+        res.redirect('/');
+      });
+    } else {
+      // 如果没有会话，直接重定向到首页
+      res.redirect('/');
+    }
+  } catch (error) {
+    console.error('退出登录失败:', error.message);
+    // 发生错误时，尝试清除会话并跳转首页
+    if (req.session) {
+      req.session.destroy(() => {
+        res.redirect('/');
+      });
+    } else {
+      res.redirect('/');
+    }
+  }
+});
+
+// 集成 Keycloak 中间件并自定义路径映射，避免与我们的自定义 logout 路由冲突
+app.use(keycloak.middleware({
+  logout: '/keycloak-logout'  // 更改 Keycloak 默认的 logout 路径
+}));
 
 // 登录页面路由
 app.get('/login', (req, res) => {
@@ -191,14 +232,63 @@ app.get('/protected', keycloak.protect(), (req, res) => {
 
 // 退出登录路由
 app.get('/logout', (req, res) => {
-  req.logout();
-  // 清除会话中的令牌
-  if (req.session) {
-    req.session.accessToken = null;
-    req.session.refreshToken = null;
-    req.session.idToken = null;
+  try {
+
+    console.log('-----------------退出登录-----------------');
+    // 检查会话中是否存在 Keycloak 认证信息
+    const hasKeycloakAuth = req.session && 
+                         (req.session['keycloak-token'] || req.session['keycloak-grant']);
+    
+    // 清除会话中的所有 Keycloak 相关数据
+    if (req.session) {
+      req.session['keycloak-token'] = null;
+      req.session['keycloak-grant'] = null;
+      req.session.accessToken = null;
+      req.session.refreshToken = null;
+      req.session.idToken = null;
+    }
+    
+    // 如果有 Keycloak 认证信息，使用 Keycloak 中间件的 logout 方法处理退出
+    if (hasKeycloakAuth) {
+      // 为了避免 TypeError，确保 keycloak 中间件能正确处理
+      keycloak.logout(req, res, () => {
+        // 销毁会话
+        if (req.session) {
+          req.session.destroy((err) => {
+            if (err) {
+              console.error('会话销毁失败:', err);
+            }
+            // 重定向到首页
+            res.redirect('/');
+          });
+        } else {
+          res.redirect('/');
+        }
+      });
+    } else {
+      // 如果没有 Keycloak 认证信息，直接销毁会话并跳转
+      if (req.session) {
+        req.session.destroy((err) => {
+          if (err) {
+            console.error('会话销毁失败:', err);
+          }
+          res.redirect('/');
+        });
+      } else {
+        res.redirect('/');
+      }
+    }
+  } catch (error) {
+    console.error('退出登录失败:', error.message);
+    // 发生错误时，清除会话并跳转首页
+    if (req.session) {
+      req.session.destroy(() => {
+        res.redirect('/');
+      });
+    } else {
+      res.redirect('/');
+    }
   }
-  res.redirect('/');
 });
 
 // 启动服务器
