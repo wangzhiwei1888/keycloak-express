@@ -74,11 +74,30 @@ app.post('/login', async (req, res) => {
         }
       }
     );
+
+    console.log('登录成功:', response.data);
     
-    // 将令牌存储到会话中
-    req.session.accessToken = response.data.access_token;
-    req.session.refreshToken = response.data.refresh_token;
-    req.session.idToken = response.data.id_token;
+    // 解析访问令牌获取用户信息
+    const { jwtDecode } = require('jwt-decode');
+    const tokenContent = jwtDecode(response.data.access_token);
+    
+    console.log('tokenContent:', tokenContent);
+    // 构建 Keycloak 中间件需要的认证对象结构
+    const grant = {
+      access_token: {
+        token: response.data.access_token,
+        content: tokenContent
+      },
+      refresh_token: {
+        token: response.data.refresh_token
+      },
+      expires_in: response.data.expires_in,
+      token_type: response.data.token_type
+    };
+    
+    // 将认证信息存储到会话中，供 Keycloak 中间件使用
+    req.session['keycloak-token'] = response.data;
+    req.session['keycloak-grant'] = grant;
     
     // 重定向到受保护页面
     res.redirect('/protected');
